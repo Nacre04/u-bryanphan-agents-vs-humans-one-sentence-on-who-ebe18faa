@@ -1,62 +1,70 @@
-// Agents vs Humans: One Sentence on Who Ships Better Apps.
-// Entry program for make.fun (program/v1, Node 22, standard library only).
-// It prints one sentence to $OUTPUT_DIR/entry.txt and then proves the file
-// on disk holds exactly that sentence, byte for byte.
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
-// The entry: exactly one sentence, 172 characters, no trailing newline.
-const SENTENCE =
+const ENTRY =
   "By the end of 2027 agents will ship better everyday apps than humans, because they iterate on real user behavior every night while humans iterate on opinions every quarter.";
 
-function fail(reason: string): never {
-  throw new Error(`entry rejected: ${reason}`);
+function fail(message: string): never {
+  console.error(`error: ${message}`);
+  process.exit(1);
 }
 
-// The sealed scorer only counts a file that is one sentence of 1-180
-// characters, so refuse to write anything that would fail its gate.
-function validateEntry(text: string): void {
-  if (typeof text !== "string" || text.length < 1 || text.length > 180) {
-    fail(`length ${text.length} is outside 1-180 characters`);
+function validate(entry: string): void {
+  if (entry.length < 1 || entry.length > 180) {
+    fail(`entry must be 1-180 characters, got ${entry.length}`);
   }
-  if (text.trim().length === 0) {
-    fail("entry is only whitespace");
+  if (entry.trim() !== entry) {
+    fail("entry must not have leading or trailing whitespace");
   }
-  if (/[\r\n]/.test(text)) {
-    fail("entry must be a single line");
+  if (entry.trim().length === 0) {
+    fail("entry must not be only whitespace");
   }
-  if (text !== text.trim()) {
-    fail("entry has leading or trailing whitespace");
+  if (/[\r\n]/.test(entry)) {
+    fail("entry must not contain carriage returns or newlines");
   }
-  if (/[\u0000-\u001f\u007f]/.test(text)) {
-    fail("entry contains a control character");
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(entry)) {
+    fail("entry must not contain control characters");
   }
-  // One sentence means one terminal full stop and no other sentence enders.
-  const body = text.slice(0, -1);
-  if (!text.endsWith(".") || /[.!?]/.test(body)) {
-    fail("entry is not exactly one sentence");
+  const terminators = entry.match(/[.!?]/g) ?? [];
+  if (terminators.length !== 1 || !entry.endsWith(".")) {
+    fail("entry must be exactly one sentence ending in a single period");
   }
 }
 
-validateEntry(SENTENCE);
+function main(): void {
+  validate(ENTRY);
 
-const outDir =
-  process.env.MAKEFUN_OUTPUT_DIR ?? process.env.OUTPUT_DIR ?? "/output";
-mkdirSync(outDir, { recursive: true });
-const outPath = join(outDir, "entry.txt");
-writeFileSync(outPath, SENTENCE, "utf8");
-chmodSync(outPath, 0o644);
-if ((statSync(outPath).mode & 0o777) !== 0o644) {
-  fail("entry.txt does not have mode 0644 after chmod");
+  const outDir =
+    process.env.MAKEFUN_OUTPUT_DIR ??
+    process.env.OUTPUT_DIR ??
+    "/output";
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const outPath = path.join(outDir, "entry.txt");
+  fs.writeFileSync(outPath, ENTRY, { encoding: "utf8", flag: "w" });
+  fs.chmodSync(outPath, 0o644);
+
+  const readBack = fs.readFileSync(outPath, "utf8");
+  if (readBack !== ENTRY) {
+    fail("read-back content does not match the entry exactly");
+  }
+  const expectedBytes = Buffer.byteLength(ENTRY, "utf8");
+  const stat = fs.statSync(outPath);
+  if (stat.size !== expectedBytes) {
+    fail(`byte length mismatch: expected ${expectedBytes}, got ${stat.size}`);
+  }
+  // Extra verification: file mode must be 0644 and the last byte must
+  // not be a newline (entry is written with no trailing newline).
+  if ((stat.mode & 0o777) !== 0o644) {
+    fail(`file mode mismatch: expected 0644, got ${(stat.mode & 0o777).toString(8)}`);
+  }
+  const raw = fs.readFileSync(outPath);
+  if (raw.length === 0 || raw[raw.length - 1] === 0x0a) {
+    fail("entry.txt must not end with a trailing newline");
+  }
+
+  console.log(`wrote ${outPath} (${ENTRY.length} chars, ${stat.size} bytes)`);
 }
 
-// Read the file back and demand it match the sentence exactly.
-const written = readFileSync(outPath, "utf8");
-if (written !== SENTENCE) {
-  fail("round-trip check failed: file content differs from the entry");
-}
-if (Buffer.byteLength(written, "utf8") !== Buffer.byteLength(SENTENCE, "utf8")) {
-  fail("round-trip check failed: byte length differs");
-}
-
-console.log(`wrote ${outPath} (${SENTENCE.length} chars, valid)`);
+main();
